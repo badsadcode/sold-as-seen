@@ -24,7 +24,7 @@ public partial class PlayerDriver : Node
     {
         if (_car.Damage.Wrecked) return;
         if (e.IsActionPressed("siren")) _car.SirenOn = !_car.SirenOn;
-        if (e.IsActionPressed("recover") && _car.LinearVelocity.Length() < 4) _car.Recover();
+        if (e.IsActionPressed("recover") && _car.LinearVelocity.Length() < 4) _car.Recover(); // back on the road
     }
 
     /// <summary>Default bindings. Kept in code so they sit in one readable table.</summary>
@@ -39,6 +39,7 @@ public partial class PlayerDriver : Node
         Bind("siren", null, 0, JoyButton.X, Key.F);
         Bind("camera", null, 0, JoyButton.Y, Key.C);
         Bind("look_back", null, 0, JoyButton.LeftShoulder, Key.V);
+        Bind("telemetry", null, 0, null, Key.F3);
         Bind("recover", null, 0, JoyButton.DpadUp, Key.T);
         Bind("restart", null, 0, JoyButton.Back, Key.R);
         Bind("pause", null, 0, JoyButton.Start, Key.Escape);

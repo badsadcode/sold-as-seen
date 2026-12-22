@@ -20,6 +20,9 @@ public static class Synth
 
     public static AudioStreamWav SirenLoop { get; } = RenderSiren();
 
+    public static AudioStreamWav TyreLoop { get; } = Render(1f, true, t =>
+        0.3 * (Math.Sin(Math.Tau * 820 * t + 2 * Math.Sin(Math.Tau * 31 * t)) + 0.6 * Math.Sin(Math.Tau * 1130 * t + 3 * Math.Sin(Math.Tau * 23 * t))) + 0.18 * Hiss());
+
     public static AudioStreamWav Gunshot { get; } = Render(0.22f, false, t =>
         (Hiss() * Math.Exp(-t * 32) + 0.8 * Math.Sin(Math.Tau * 95 * t) * Math.Exp(-t * 26)) * 0.8);
 

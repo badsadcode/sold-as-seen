@@ -3,82 +3,100 @@ using SoldAsSeen.Combat;
 
 namespace SoldAsSeen.Vehicles;
 
-/// <summary>Greybox car looks: panels, lamps, light bar, wheels and smoke. No gameplay lives here.</summary>
+/// <summary>How a car looks: model or greybox, lamps, beacon, smoke and dust. No gameplay lives here.</summary>
 public partial class CarBody : Node3D
 {
+    private static readonly string[] WheelNames = ["WheelFrontLeft", "WheelFrontRight", "WheelRearLeft", "WheelRearRight"];
+
     private readonly Vehicle _car = null!;
-    private StandardMaterial3D _paint = null!, _brakeLamp = null!;
-    private OmniLight3D? _red, _blue;
-    private StandardMaterial3D? _redLens, _blueLens;
+    private readonly Node3D[] _wheels = new Node3D[4];
+    private readonly CpuParticles3D[] _dust = new CpuParticles3D[4];
+    private readonly StandardMaterial3D _paint = Matte(Colors.White, 0.45f);
+    private readonly StandardMaterial3D _brakeLamp = Glow(new Color(0.9f, 0.05f, 0.03f), 0.6f);
+    private readonly StandardMaterial3D[] _roofLamps = [Glow(LampRed, 0), Glow(LampRed, 0)];
+    private Node3D? _beacon;
     private CpuParticles3D _smoke = null!;
+
+    private static Color LampRed => new(1, 0.07f, 0.04f);
 
     public CarBody() { }
     public CarBody(Vehicle car) => _car = car;
 
     public override void _Ready()
     {
-        Vector3 size = _car.Spec.BodySize;
-        _paint = Matte(_car.Spec.Paint, 0.45f);
+        VehicleSpec spec = _car.Spec;
+        if (spec.Model is { } path) LoadModel(path);
+        else BuildPickup(spec);
+
+        _smoke = Particles(40, 1.6f, new Color(0.12f, 0.12f, 0.12f, 0.4f), 0.35f);
+        _smoke.Position = new Vector3(0, spec.BodyCentre.Y + 0.3f, -1.5f);
+        for (int i = 0; i < 4; i++) _dust[i] = Particles(18, 0.9f, Colors.White, 0.28f);
+    }
+
+    /// <summary>Wheels move with the suspension, not the body, so the car takes them over.</summary>
+    public Node3D TakeWheel(int index)
+    {
+        Node3D wheel = _wheels[index];
+        wheel.GetParent()?.RemoveChild(wheel);
+        wheel.Owner = null;
+        return wheel;
+    }
+
+    private void LoadModel(string path)
+    {
+        var model = GD.Load<PackedScene>(path).Instantiate<Node3D>();
+        AddChild(model);
+        for (int i = 0; i < 4; i++) _wheels[i] = model.GetNode<Node3D>(WheelNames[i]);
+
+        // Positions below were read off the model.
+        Headlamps(0.70f, 0.20f, -2.42f);
+        foreach (float side in new[] { -1f, 1f })
+        {
+            Box(new Vector3(side * 0.62f, 0.37f, 2.93f), new Vector3(0.42f, 0.08f, 0.05f), _brakeLamp);
+            Lamp(new Vector3(side * 0.376f, 1.326f, 0.47f), 0.085f, _roofLamps[0]);
+            Lamp(new Vector3(side * 0.707f, 1.326f, 0.47f), 0.085f, _roofLamps[1]);
+        }
+
+        // One old-fashioned rotating beacon: two beams back to back, sweeping round.
+        _beacon = new Node3D { Position = new Vector3(0, 1.42f, 0.4f), Visible = false };
+        AddChild(_beacon);
+        Lamp(Vector3.Zero, 0.14f, Glow(LampRed, 5), _beacon);
+        _beacon.AddChild(new OmniLight3D { LightColor = LampRed, LightEnergy = 2.5f, OmniRange = 12, Position = Vector3.Up * 0.5f });
+        foreach (float yaw in new[] { 0f, 180f })
+            _beacon.AddChild(new SpotLight3D { RotationDegrees = new Vector3(-5, yaw, 0), LightColor = LampRed, LightEnergy = 14, SpotRange = 45, SpotAngle = 24, LightVolumetricFogEnergy = 3 });
+    }
+
+    private void BuildPickup(VehicleSpec spec)
+    {
+        _paint.AlbedoColor = spec.Paint;
+        Vector3 size = spec.BodySize;
         var glass = Matte(new Color(0.05f, 0.07f, 0.09f), 0.15f);
+        var steel = Matte(new Color(0.15f, 0.15f, 0.16f), 0.5f);
         var chrome = Matte(new Color(0.5f, 0.5f, 0.5f), 0.3f);
         chrome.Metallic = 0.8f;
 
-        Box(new Vector3(0, 0.02f, 0), new Vector3(size.X, 0.5f, size.Z), _paint);
-        Box(new Vector3(0, -0.12f, -size.Z / 2 - 0.05f), new Vector3(size.X + 0.05f, 0.18f, 0.2f), chrome);
-        Box(new Vector3(0, -0.12f, size.Z / 2 + 0.05f), new Vector3(size.X + 0.05f, 0.18f, 0.2f), chrome);
-        Box(new Vector3(0, 0.1f, -size.Z / 2 - 0.02f), new Vector3(size.X * 0.6f, 0.2f, 0.06f), glass);
+        Box(new Vector3(0, 0.16f, 0), new Vector3(size.X, 0.5f, size.Z), _paint);
+        Box(new Vector3(0, 0.24f, -size.Z / 2 - 0.02f), new Vector3(size.X * 0.6f, 0.2f, 0.06f), glass);
+        foreach (float end in new[] { -1f, 1f })
+            Box(new Vector3(0, 0.02f, end * (size.Z / 2 + 0.05f)), new Vector3(size.X + 0.05f, 0.18f, 0.2f), chrome);
+        Box(new Vector3(0, 0.54f, -1.75f), new Vector3(size.X * 0.96f, 0.28f, 1.6f), _paint);
 
-        if (_car.Spec.Style == BodyStyle.Cruiser) BuildCruiser(size, glass);
-        else BuildPickup(size, glass);
-        BuildLamps(size);
+        var cabin = new Vector3(0, 0.89f, -0.35f);
+        AddChild(new MeshInstance3D { Mesh = Taper(new Vector3(1.75f, 0.85f, 1.35f), 0.78f), Position = cabin, MaterialOverride = glass });
+        Box(cabin + Vector3.Up * 0.445f, new Vector3(1.43f, 0.06f, 1.0f), _paint);
 
-        _smoke = new CpuParticles3D
-        {
-            Emitting = false, Amount = 40, Lifetime = 1.6, LocalCoords = false,
-            Position = new Vector3(0, 0.5f, -size.Z * 0.35f),
-            Direction = Vector3.Up, Spread = 15, InitialVelocityMin = 1.5f, InitialVelocityMax = 3, Gravity = Vector3.Up,
-            ScaleAmountMin = 0.6f, ScaleAmountMax = 1.6f,
-            Mesh = new SphereMesh { Radius = 0.35f, Height = 0.7f, RadialSegments = 8, Rings = 4, Material = Presentation.Effects.Smoke(new Color(0.12f, 0.12f, 0.12f, 0.4f)) },
-        };
-        AddChild(_smoke);
-    }
-
-    private void BuildCruiser(Vector3 size, Material glass)
-    {
-        Box(new Vector3(0, 0.33f, -1.6f), new Vector3(size.X * 0.96f, 0.14f, 1.8f), _paint);
-        Box(new Vector3(0, 0.33f, 1.9f), new Vector3(size.X * 0.96f, 0.14f, 1.2f), _paint);
-        Cabin(new Vector3(0, 0.62f, 0.25f), new Vector3(1.65f, 0.62f, 2.4f), glass);
-
-        // Doors still wear the old white panels, with a paler rectangle where the badge was "removed".
-        var white = Matte(new Color(0.66f, 0.65f, 0.60f), 0.6f);
-        var ghost = Matte(new Color(0.55f, 0.57f, 0.60f), 0.8f);
         foreach (float side in new[] { -1f, 1f })
         {
-            Box(new Vector3(side * (size.X / 2 + 0.005f), 0.03f, 0.2f), new Vector3(0.02f, 0.44f, 2.1f), white);
-            Box(new Vector3(side * (size.X / 2 + 0.02f), 0.05f, -0.25f), new Vector3(0.02f, 0.28f, 0.34f), ghost);
+            Box(new Vector3(side * (size.X / 2 - 0.06f), 0.56f, 1.5f), new Vector3(0.12f, 0.4f, 2.1f), _paint);
+            Box(new Vector3(side * size.X * 0.38f, 0.26f, size.Z / 2 + 0.02f), new Vector3(0.38f, 0.14f, 0.06f), _brakeLamp);
+            Box(new Vector3(side * size.X * 0.38f, 0.24f, -size.Z / 2 - 0.03f), new Vector3(0.3f, 0.18f, 0.08f), Glow(new Color(1, 0.9f, 0.65f), 3));
         }
+        Box(new Vector3(0, 0.56f, size.Z / 2 - 0.08f), new Vector3(size.X, 0.4f, 0.12f), _paint);
+        Box(new Vector3(0, 1.04f, 1.1f), new Vector3(0.16f, 1.3f, 0.16f), steel);
+        Box(new Vector3(0, 1.56f, 1.1f), new Vector3(0.7f, 0.35f, 0.08f), steel);
 
-        Box(new Vector3(0, 0.99f, 0.15f), new Vector3(1.25f, 0.06f, 0.3f), glass);
-        (_red, _redLens) = Beacon(-0.38f, new Color(1, 0.06f, 0.04f));
-        (_blue, _blueLens) = Beacon(0.38f, new Color(0.1f, 0.2f, 1));
-    }
-
-    private void BuildPickup(Vector3 size, Material glass)
-    {
-        Box(new Vector3(0, 0.40f, -1.75f), new Vector3(size.X * 0.96f, 0.28f, 1.6f), _paint);
-        Cabin(new Vector3(0, 0.75f, -0.35f), new Vector3(1.75f, 0.85f, 1.35f), glass);
-        foreach (float side in new[] { -1f, 1f })
-            Box(new Vector3(side * (size.X / 2 - 0.06f), 0.42f, 1.5f), new Vector3(0.12f, 0.4f, 2.1f), _paint);
-        Box(new Vector3(0, 0.42f, size.Z / 2 - 0.08f), new Vector3(size.X, 0.4f, 0.12f), _paint);
-        var steel = Matte(new Color(0.15f, 0.15f, 0.16f), 0.5f);
-        Box(new Vector3(0, 0.9f, 1.1f), new Vector3(0.16f, 1.3f, 0.16f), steel);
-        Box(new Vector3(0, 1.42f, 1.1f), new Vector3(0.7f, 0.35f, 0.08f), steel);
-    }
-
-    private void Cabin(Vector3 at, Vector3 size, Material glass)
-    {
-        AddChild(new MeshInstance3D { Mesh = Taper(size, 0.78f), Position = at, MaterialOverride = glass });
-        Box(at + Vector3.Up * (size.Y / 2 + 0.02f), new Vector3(size.X * 0.82f, 0.06f, size.Z * 0.74f), _paint);
+        Headlamps(size.X * 0.38f, 0.26f, -size.Z / 2 - 0.15f);
+        for (int i = 0; i < 4; i++) _wheels[i] = GreyWheel(spec.WheelRadius);
     }
 
     /// <summary>A box whose top is smaller than its base: instant windscreen rake.</summary>
@@ -94,31 +112,15 @@ public partial class CarBody : Node3D
         return st.Commit();
     }
 
-    private void BuildLamps(Vector3 size)
+    private void Headlamps(float x, float y, float z)
     {
-        var lens = Glow(new Color(1, 0.9f, 0.65f), 3);
-        _brakeLamp = Glow(new Color(0.9f, 0.05f, 0.03f), 0.6f);
         foreach (float side in new[] { -1f, 1f })
-        {
-            float x = side * size.X * 0.38f;
-            Box(new Vector3(x, 0.1f, -size.Z / 2 - 0.03f), new Vector3(0.3f, 0.18f, 0.08f), lens);
-            Box(new Vector3(x, 0.12f, size.Z / 2 + 0.02f), new Vector3(0.38f, 0.14f, 0.06f), _brakeLamp);
             AddChild(new SpotLight3D
             {
-                Position = new Vector3(x, 0.15f, -size.Z / 2 - 0.15f), RotationDegrees = new Vector3(-4, 0, 0),
+                Position = new Vector3(side * x, y, z), RotationDegrees = new Vector3(-4, 0, 0),
                 LightColor = new Color(1, 0.88f, 0.65f), LightEnergy = 7, SpotRange = 48, SpotAngle = 27, LightVolumetricFogEnergy = 1.5f,
                 ShadowEnabled = side > 0,
             });
-        }
-    }
-
-    private (OmniLight3D, StandardMaterial3D) Beacon(float x, Color colour)
-    {
-        StandardMaterial3D lens = Glow(colour, 0.15f);
-        Box(new Vector3(x, 1.09f, 0.15f), new Vector3(0.44f, 0.15f, 0.24f), lens);
-        var light = new OmniLight3D { Position = new Vector3(x, 1.5f, 0.15f), LightColor = colour, LightEnergy = 7, OmniRange = 26, Visible = false, LightVolumetricFogEnergy = 2 };
-        AddChild(light);
-        return (light, lens);
     }
 
     public override void _Process(double delta)
@@ -128,32 +130,64 @@ public partial class CarBody : Node3D
         _brakeLamp.EmissionEnergyMultiplier = wrecked ? 0 : braking ? 4 : 0.6f;
         _smoke.Emitting = wrecked || _car.Damage.PartFraction(CarSide.Front) < 0.5f;
 
-        if (_red is null || _blue is null) return;
-        bool redTurn = Time.GetTicksMsec() / 170 % 2 == 0;
-        _red.Visible = _car.SirenOn && redTurn;
-        _blue.Visible = _car.SirenOn && !redTurn;
-        _redLens!.EmissionEnergyMultiplier = _red.Visible ? 6 : 0.15f;
-        _blueLens!.EmissionEnergyMultiplier = _blue.Visible ? 6 : 0.15f;
+        if (_beacon is null) return;
+        _beacon.Visible = _car.SirenOn;
+        _beacon.RotateY((float)delta * 9);
+        bool first = Time.GetTicksMsec() / 170 % 2 == 0;
+        _roofLamps[0].EmissionEnergyMultiplier = _car.SirenOn && first ? 6 : 0;
+        _roofLamps[1].EmissionEnergyMultiplier = _car.SirenOn && !first ? 6 : 0;
     }
 
-    public Node3D AddWheel(float radius)
+    /// <param name="at">Contact patch, in the car's space.</param>
+    public void Dust(int wheel, Vector3 at, bool on, Color colour)
+    {
+        CpuParticles3D dust = _dust[wheel];
+        dust.Emitting = on;
+        if (!on) return;
+        dust.Position = at - Position;
+        dust.Color = colour;
+    }
+
+    private CpuParticles3D Particles(int amount, float life, Color colour, float size)
+    {
+        StandardMaterial3D material = Presentation.Effects.Smoke(Colors.White);
+        material.VertexColorUseAsAlbedo = true;
+        var particles = new CpuParticles3D
+        {
+            Emitting = false, Amount = amount, Lifetime = life, LocalCoords = false, Color = colour,
+            Direction = Vector3.Up, Spread = 25, InitialVelocityMin = 0.8f, InitialVelocityMax = 2.6f, Gravity = Vector3.Up,
+            ScaleAmountMin = 0.6f, ScaleAmountMax = 1.6f,
+            Mesh = new SphereMesh { Radius = size, Height = size * 2, RadialSegments = 8, Rings = 4, Material = material },
+        };
+        AddChild(particles);
+        return particles;
+    }
+
+    private static Node3D GreyWheel(float radius)
     {
         var wheel = new Node3D();
-        AddChild(wheel);
-        Part(new CylinderMesh { TopRadius = radius, BottomRadius = radius, Height = 0.28f, RadialSegments = 16 }, new Color(0.05f, 0.05f, 0.05f));
-        Part(new CylinderMesh { TopRadius = radius * 0.55f, BottomRadius = radius * 0.55f, Height = 0.3f, RadialSegments = 6 }, new Color(0.45f, 0.45f, 0.44f));
+        Part(radius, 0.28f, 16, new Color(0.05f, 0.05f, 0.05f));
+        Part(radius * 0.55f, 0.3f, 6, new Color(0.45f, 0.45f, 0.44f));
         return wheel;
 
-        void Part(Mesh mesh, Color colour) =>
-            wheel.AddChild(new MeshInstance3D { Mesh = mesh, RotationDegrees = new Vector3(0, 0, 90), MaterialOverride = Matte(colour, 0.8f) });
+        void Part(float r, float width, int sides, Color colour) => wheel.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = r, BottomRadius = r, Height = width, RadialSegments = sides },
+            RotationDegrees = new Vector3(0, 0, 90), MaterialOverride = Matte(colour, 0.8f),
+        });
     }
 
+    /// <summary>Burnt out: everything black, every lamp dead.</summary>
     public void Char()
     {
-        _paint.AlbedoColor = new Color(0.03f, 0.03f, 0.03f);
-        foreach (Node child in GetChildren())
-            if (child is SpotLight3D lamp) lamp.Visible = false;
+        StandardMaterial3D soot = Matte(new Color(0.03f, 0.03f, 0.03f), 1);
+        foreach (Node node in FindChildren("*", "GeometryInstance3D", owned: false))
+            if (node is MeshInstance3D mesh) mesh.MaterialOverride = soot;
+        foreach (Node node in FindChildren("*", "Light3D", owned: false)) ((Light3D)node).Visible = false;
     }
+
+    private void Lamp(Vector3 at, float radius, Material material, Node3D? parent = null) =>
+        (parent ?? this).AddChild(new MeshInstance3D { Mesh = new SphereMesh { Radius = radius, Height = radius * 2, RadialSegments = 12, Rings = 6 }, Position = at, MaterialOverride = material });
 
     private void Box(Vector3 at, Vector3 size, Material material) =>
         AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = size }, Position = at, MaterialOverride = material });

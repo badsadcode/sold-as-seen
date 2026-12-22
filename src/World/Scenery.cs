@@ -27,12 +27,12 @@ public partial class Scenery : Node3D
         for (int attempt = 0; attempt < 9000 && spots.Count < 1500; attempt++)
         {
             var p = new Vector2(_rng.RandfRange(-225, 225), _rng.RandfRange(-225, 225));
-            // Forest thickens uphill; inside the loop it is sparse enough to weave through.
+            // Always leave room for a car to fit between trunks. Forest thickens uphill; inside the loop it is sparse enough to weave through.
             float edge = Mathf.SmoothStep(110, 190, p.Length());
             if (_rng.Randf() > 0.12f + edge) continue;
-            if (_valley.RoadDistance(p) < 9 || _valley.MudDistance(p) < 8) continue;
+            if (_valley.RoadDistance(p) < 12 || _valley.MudDistance(p) < 9) continue;
             if (p.DistanceTo(Valley.MillCentre) < Valley.MillRadius + 5) continue;
-            if (spots.Exists(o => o.DistanceSquaredTo(p) < 12)) continue;
+            if (spots.Exists(o => o.DistanceSquaredTo(p) < 36)) continue;
             spots.Add(p);
         }
 

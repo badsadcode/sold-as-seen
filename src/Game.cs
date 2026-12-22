@@ -52,6 +52,7 @@ public partial class Game : Node3D
         Announce();
 
         if (args.Any(a => a.StartsWith("--smoke-test"))) AddChild(new SmokeTest(this));
+        else if (args.Contains("--lab")) AddChild(new HandlingLab(this));
         else if (args.Any(a => a.StartsWith("--screenshots"))) AddChild(new Screenshots(this, args));
         else AddChild(new PlayerDriver(Player));
         Hud.Say("There's a smuggler's pickup somewhere in the valley. F for the siren. You're not a cop, but they don't know that.", 8);
@@ -128,7 +129,7 @@ public partial class Game : Node3D
     {
         GetTree().Paused = paused;
         if (!paused) { Hud.ShowTitle("", ""); return; }
-        Hud.ShowTitle("PAUSED", "WASD / arrows drive   Space handbrake   Click / Ctrl fire   F siren\nC camera   V look back   T flip the car upright   R restart   Esc resume");
+        Hud.ShowTitle("PAUSED", "WASD / arrows drive   Space handbrake   Click / Ctrl fire   F siren\nC camera   V look back   T back on the road   R restart   Esc resume");
         AddChild(new PauseListener(() => SetPaused(false)));
     }
 }

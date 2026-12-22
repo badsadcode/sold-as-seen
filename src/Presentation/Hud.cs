@@ -16,6 +16,7 @@ public partial class Hud : Control
     private Font _font = null!;
     private string _message = "", _title = "", _subtitle = "";
     private float _messageFor;
+    private bool _telemetry;
 
     public Hud() { }
     public Hud(Vehicle player, Vehicle enemy, AiDriver enemyDriver) => (_player, _enemy, _enemyDriver) = (player, enemy, enemyDriver);
@@ -60,9 +61,32 @@ public partial class Hud : Control
         Text(at + new Vector2(222, 56), "mph", 18, Dim);
         Text(at + new Vector2(145, 88), $"Ammo {_player.Gun.Ammo}", 20, _player.Gun.Ammo > 60 ? Cream : new Color(1, 0.4f, 0.2f));
         Text(at + new Vector2(145, 116), _player.CurrentSurface.Name, 18, Dim);
+        int gear = _player.Drivetrain.Gear;
+        Text(at + new Vector2(290, 56), gear < 0 ? "R" : $"{gear}", 26, _player.Drivetrain.RpmFraction > 0.88f ? new Color(1, 0.4f, 0.2f) : Dim);
+        if (_telemetry) DrawTelemetry(at + new Vector2(0, -190));
         bool lit = _player.SirenOn && Time.GetTicksMsec() / 170 % 2 == 0;
         Color siren = !_player.SirenOn ? Dim : lit ? new Color(1, 0.3f, 0.25f) : new Color(0.45f, 0.6f, 1);
         Text(at + new Vector2(145, 146), _player.SirenOn ? "SIREN ON" : "Siren off  [F]", 18, siren);
+    }
+
+    /// <summary>One box per wheel: size is load, colour runs from grip (green) to sliding (red).</summary>
+    private void DrawTelemetry(Vector2 at)
+    {
+        DrawRect(new Rect2(at, 330, 176), Panel);
+        Text(at + new Vector2(12, 22), $"{_player.Drivetrain.Rpm:0} rpm", 16, Dim);
+        for (int i = 0; i < 4; i++)
+        {
+            (float load, float slip) = _player.WheelState(i);
+            Vector2 centre = at + new Vector2(i % 2 == 0 ? 120 : 210, i < 2 ? 55 : 130);
+            float half = 26 * Mathf.Sqrt(Mathf.Clamp(load, 0, 2.5f));
+            DrawRect(new Rect2(centre - Vector2.One * half, Vector2.One * half * 2), Health(Mathf.Clamp(1.6f - slip * 0.8f, 0.01f, 1)));
+            Text(centre + new Vector2(i % 2 == 0 ? -100 : 50, 6), $"slip {slip:0.0}", 14, Dim);
+        }
+    }
+
+    public override void _UnhandledInput(InputEvent e)
+    {
+        if (e.IsActionPressed("telemetry")) _telemetry = !_telemetry;
     }
 
     private void DrawEnemy(Vector2 at)

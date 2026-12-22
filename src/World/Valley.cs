@@ -5,12 +5,15 @@ namespace SoldAsSeen.World;
 
 /// <param name="Grip">Multiplier on tyre friction.</param>
 /// <param name="Drag">Rolling resistance: deceleration in m/s² at speed.</param>
-public readonly record struct Surface(string Name, float Grip, float Drag)
+/// <param name="Looseness">How much further a tyre can slip before it reaches peak grip. Loose ground lets go gently.</param>
+/// <param name="SlideGrip">Grip left once fully sliding, as a fraction of the peak.</param>
+/// <param name="Dust">Colour thrown up by spinning wheels.</param>
+public readonly record struct Surface(string Name, float Grip, float Drag, float Looseness, float SlideGrip, Color Dust)
 {
-    public static readonly Surface Road = new("Road", 1.0f, 0.15f);
-    public static readonly Surface Gravel = new("Gravel", 0.82f, 0.4f);
-    public static readonly Surface Grass = new("Grass", 0.68f, 1.0f);
-    public static readonly Surface Mud = new("Mud", 0.45f, 2.2f);
+    public static readonly Surface Road = new("Road", 1.0f, 0.15f, 1f, 0.76f, new Color(0.75f, 0.75f, 0.75f, 0.35f));
+    public static readonly Surface Gravel = new("Gravel", 0.85f, 0.4f, 1.6f, 0.85f, new Color(0.55f, 0.49f, 0.40f, 0.5f));
+    public static readonly Surface Grass = new("Grass", 0.80f, 0.4f, 1.5f, 0.82f, new Color(0.35f, 0.32f, 0.20f, 0.45f));
+    public static readonly Surface Mud = new("Mud", 0.60f, 0.7f, 1.7f, 0.85f, new Color(0.24f, 0.16f, 0.10f, 0.7f));
 }
 
 /// <summary>Terrain: heights, surfaces, mesh and collision, all derived from one height grid.</summary>

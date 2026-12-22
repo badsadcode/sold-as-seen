@@ -54,6 +54,13 @@ public sealed class RoadNetwork
 
     public int NearestNode(Vector2 p) => Nearest(Nodes, p);
 
+    /// <summary>Closest place to stand on any road, and the direction the road runs there.</summary>
+    public (Vector2 At, Vector2 Along) NearestSpot(Vector2 p)
+    {
+        int node = Nearest(Nodes, p);
+        return (Nodes[node], (Nodes[_links[node][0]] - Nodes[node]).Normalized());
+    }
+
     /// <summary>Shortest route between two nodes, inclusive (Dijkstra).</summary>
     public List<int> Route(int from, int to)
     {

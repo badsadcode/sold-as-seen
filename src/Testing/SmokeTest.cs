@@ -12,7 +12,7 @@ namespace SoldAsSeen.Testing;
 /// Runs the real game with scripted input and checks that it behaves.
 ///   godot --headless --fixed-fps 60 -- --smoke-test
 /// Add =rules, =handling, =gunnery, =battle, =siren or =controls to run one part; parts are independent.
-/// Exit code 0 is a pass. --fixed-fps lets it run faster than real time.
+/// Add --seed=N for a different fight. Exit code 0 is a pass. --fixed-fps lets it run faster than real time.
 /// </summary>
 public partial class SmokeTest : Node
 {
@@ -27,7 +27,8 @@ public partial class SmokeTest : Node
     {
         try
         {
-            GD.Seed(1981);
+            string? seed = OS.GetCmdlineUserArgs().FirstOrDefault(a => a.StartsWith("--seed="));
+            GD.Seed(seed is null ? 1981 : ulong.Parse(seed[7..]));
             string part = OS.GetCmdlineUserArgs().First(a => a.StartsWith("--smoke-test")).Split('=', 2).ElementAtOrDefault(1) ?? "all";
             if (part is "all" or "rules") { DamageRules(); BluffRules(); }
             if (part is "all" or "handling") await Handling();

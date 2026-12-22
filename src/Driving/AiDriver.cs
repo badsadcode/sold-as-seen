@@ -24,8 +24,8 @@ public partial class AiDriver : Node
 
     private List<int> _route = [];
     private int _routeStep;
-    private float _rethink, _stuckFor, _reverseFor, _unseenFor = 999, _side = 1, _burst, _breakFor;
-    private Vector2 _lastSeen;
+    private float _rethink, _stuckFor, _reverseFor, _unseenFor = 999, _side = 1, _burst, _breakFor, _trappedFor;
+    private Vector2 _lastSeen, _lastProgress, _stuckAt;
 
     public Mood Mood { get; private set; } = Mood.Cruising;
     public bool SeesTarget { get; private set; }
@@ -72,8 +72,13 @@ public partial class AiDriver : Node
 
         Vector2 goal = Mood == Mood.Fighting ? CombatPoint(distance, dt) : RoutePoint();
         float pace = Mood switch { Mood.Cruising => 13, Mood.Fighting => _chaser ? 22 : 17, Mood.Fleeing => 40, _ => 27 };
+        bool onRoute = Mood != Mood.Fighting || (_breakFor > 0 && !_chaser);
+        pace = MathF.Min(pace, TurnSpeed(goal));
+        if (onRoute) pace = MathF.Min(pace, BendSpeed());
+        // A fixed gun wants to sit behind its target, not inside it.
+        if (_chaser && Mood == Mood.Fighting) pace = MathF.Min(pace, MathF.Max(0, _target.LinearVelocity.Length() + (distance - 16) * 0.8f));
         Steer(goal, pace, dt);
-        if (_car.Overturned && (_stuckFor += dt) > 3) { _stuckFor = 0; _car.Recover(); }
+        GiveUpIfTrapped(dt);
     }
 
     private void Look(float distance, float dt)
@@ -138,6 +143,46 @@ public partial class AiDriver : Node
         return nodes[_route[_routeStep]];
     }
 
+    /// <summary>Sideways acceleration we trust the tyres with, leaving something in reserve.</summary>
+    private float CorneringGrip => _car.Spec.FrontGrip * _car.CurrentSurface.Grip * 12 * 0.75f;
+
+    /// <summary>Fastest speed from which every bend in the next stretch of route can still be made.</summary>
+    private float BendSpeed()
+    {
+        const int span = 3;
+        Vector2[] nodes = _valley.Roads.Nodes;
+        float allowed = 100, travelled = _routeStep < _route.Count ? _car.MapPosition.DistanceTo(nodes[_route[_routeStep]]) : 0;
+        for (int i = _routeStep; i + 2 * span < _route.Count && travelled < 90; i++)
+        {
+            Vector2 a = nodes[_route[i]], b = nodes[_route[i + span]], c = nodes[_route[i + 2 * span]];
+            float bend = MathF.Abs((b - a).AngleTo(c - b));
+            float radius = a.DistanceTo(b) / MathF.Max(bend, 0.01f);
+            allowed = MathF.Min(allowed, MathF.Sqrt(CorneringGrip * radius + 2 * 4.5f * travelled)); // 4.5: gentle braking
+            travelled += a.DistanceTo(nodes[_route[i + 1]]);
+        }
+        return MathF.Max(allowed, 6);
+    }
+
+    /// <summary>Fastest speed at which the car can still curve round to the goal.</summary>
+    private float TurnSpeed(Vector2 goal)
+    {
+        Vector2 to = goal - _car.MapPosition;
+        float angle = MathF.Abs(new Vector2(_car.Forward.X, _car.Forward.Z).AngleTo(to));
+        if (angle > 1.7f) return 5; // it is behind us: crawl round rather than plough on
+        float radius = to.Length() / (2 * MathF.Max(MathF.Sin(MathF.Min(angle, 1.57f)), 0.05f));
+        return MathF.Max(MathF.Sqrt(CorneringGrip * radius), 6);
+    }
+
+    /// <summary>Upside down or wedged between trees for a while: start again from the road.</summary>
+    private void GiveUpIfTrapped(float dt)
+    {
+        _trappedFor += dt;
+        if (_car.MapPosition.DistanceTo(_lastProgress) > 7) { _lastProgress = _car.MapPosition; _trappedFor = 0; }
+        if (_trappedFor < (_car.Overturned ? 3 : 6)) return;
+        _trappedFor = _reverseFor = _stuckFor = 0;
+        _car.Recover();
+    }
+
     private Vector2 CombatPoint(float distance, float dt)
     {
         Vector2 velocity = new(_target.LinearVelocity.X, _target.LinearVelocity.Z);
@@ -150,7 +195,7 @@ public partial class AiDriver : Node
         {
             _breakFor = (float)GD.RandRange(3.5, 5.5);
             _side = -_side;
-            _route = _valley.Roads.Route(_valley.Roads.NearestNode(_car.MapPosition), FarthestNode());
+            _route = _valley.Roads.Route(_valley.Roads.NearestNode(_car.MapPosition), LoopNodeAhead()); // carry on the way we were going
             _routeStep = 0;
             _rethink = _breakFor;
             return RoutePoint();
@@ -169,33 +214,36 @@ public partial class AiDriver : Node
         steer = Math.Clamp(steer + dodge, -1, 1);
 
         float speed = _car.ForwardSpeed;
-        pace *= Mathf.Lerp(1, 0.42f, Math.Clamp(MathF.Abs(angle) / 1.2f, 0, 1)) * Mathf.Lerp(0.45f, 1, clearance);
-        float throttle = speed < pace ? 1 : speed > pace + 5 ? -0.7f : 0;
+        pace *= Mathf.Lerp(0.35f, 1, clearance);
+        float throttle = Math.Clamp((pace - speed) * 0.35f, -1, 1);
+        if (speed > 0 && speed < pace + 1.5f) throttle = MathF.Max(throttle, 0); // coast rather than dab the brakes
 
         if (_reverseFor > 0)
         {
             _reverseFor -= dt;
+            if (_car.MapPosition.DistanceTo(_stuckAt) > 7) _reverseFor = 0; // room enough to try again
             _car.Controls = new Controls(-1, -steer, false, WantsFire(dt));
             return;
         }
         if (!_car.Overturned) _stuckFor = MathF.Abs(speed) < 1.5f && throttle > 0 ? _stuckFor + dt : 0;
-        if (_stuckFor > 1.3f && !_car.Overturned) { _stuckFor = 0; _reverseFor = 1.5f; _side = -_side; }
+        if (_stuckFor > 1.3f && !_car.Overturned) { _stuckFor = 0; _reverseFor = 3; _stuckAt = _car.MapPosition; _side = -_side; }
         _car.Controls = new Controls(throttle, steer, false, WantsFire(dt));
     }
 
-    /// <summary>Three feelers ahead. Returns a steering nudge and how clear the way is (0..1).</summary>
+    /// <summary>Three feelers: one ahead, and one from each front corner so nothing slips past a headlight. Returns a steering nudge and how clear the way is (0..1).</summary>
     private (float Dodge, float Clearance) Whiskers()
     {
-        float reach = 7 + MathF.Abs(_car.ForwardSpeed) * 0.8f;
-        float left = Feeler(0.32f, reach * 0.8f), centre = Feeler(0, reach), right = Feeler(-0.32f, reach * 0.8f);
+        float reach = 7 + MathF.Abs(_car.ForwardSpeed) * 1.1f;
+        float corner = _car.Spec.BodySize.X / 2 + 0.2f;
+        float left = Feeler(-corner, 0.1f, reach), centre = Feeler(0, 0, reach), right = Feeler(corner, -0.1f, reach);
         float dodge = (1 - left) * 1.1f - (1 - right) * 1.1f;
         if (centre < 1) dodge += (left >= right ? -1 : 1) * (1 - centre) * 1.4f;
-        return (dodge, centre);
+        return (dodge, MathF.Min(centre, 0.4f + 0.6f * MathF.Min(left, right)));
     }
 
-    private float Feeler(float angle, float reach)
+    private float Feeler(float across, float angle, float reach)
     {
-        Vector3 from = _car.GlobalPosition + Vector3.Up * 0.7f;
+        Vector3 from = _car.GlobalPosition + Vector3.Up * 0.7f + _car.GlobalBasis.X * across;
         Vector3 direction = _car.Forward.Rotated(_car.GlobalBasis.Y, angle);
         Ray.Hit? hit = Ray.Cast(_car, from, from + direction * reach, _car.GetRid(), _target.GetRid());
         if (hit is not { } obstacle || obstacle.Normal.Y > 0.6f) return 1; // clear, or a drivable slope
